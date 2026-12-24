@@ -1,0 +1,33 @@
+name: Check jobs
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # every 30 minutes; bot.py itself skips 1-8 am Boston time
+  workflow_dispatch:          # adds a "Run workflow" button
+permissions:
+  contents: read
+concurrency:
+  group: check-jobs           # never two runs at once
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4      # load the list of jobs already seen
+        with:
+          path: state
+          key: seen-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: seen-
+      - run: python bot.py ${{ github.event_name == 'workflow_dispatch' && '--now' || '' }}
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - uses: actions/cache/save@v4         # save it, even if a message failed
+        if: always() && hashFiles('state/seen.json') != ''
+        with:
+          path: state
+          key: seen-${{ github.run_id }}-${{ github.run_attempt }}
