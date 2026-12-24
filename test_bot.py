@@ -36,14 +36,24 @@ gh = {"jobs": [dict(id=1, title="Old Network Job", location={"name": "Austin, TX
 lv = [dict(id="a", text="Old", categories={"location": "Boston"}, country="US", createdAt=1764950728481, hostedUrl="https://l.test/a", lists=[])]
 ab = {"jobs": []}
 now = datetime.now(timezone.utc)
-def fake(url):
+wd = [dict(title="Old Network Role", externalPath="/job/TX/Old_R1", locationsText="Dallas, TX", postedOn="Posted 9 Days Ago")]
+bodies = []
+def fake(url, body=None):
+    if body:
+        bodies.append(body)
+        ok_url = url == "https://w.wd5.myworkdayjobs.com/wday/cxs/w/" + url.split("/")[-2] + "/jobs"
+        assert ok_url and body["limit"] == 20, url
+        return dict(jobPostings=wd[body["offset"]:body["offset"] + 20])
+    if "/wday/cxs/" in url:
+        foreign = "Pune" in url
+        return dict(jobPostingInfo=dict(jobDescription="<p>Cisco, OSPF</p>", location="Pune" if foreign else "Plano", country=dict(descriptor="India" if foreign else "United States of America"), timeType="Full time", externalUrl="https://w.test" + url.split("/s1")[-1]))
     if "broken" in url: raise ValueError("bad json")
     if url.endswith("/jobs/2"): return dict(content="&lt;p&gt;OSPF, BGP, Python. 1+ years experience&lt;/p&gt;", offices=[dict(location="Austin, TX, United States")])
     if url.endswith("/jobs/3"): raise bot.requests.Timeout()
     return gh if "greenhouse" in url else lv if "lever" in url else ab
 bot.get = fake
 tmp = Path(tempfile.mkdtemp()); bot.HERE = tmp; bot.STATE = tmp / "state/seen.json"
-(tmp / "companies.csv").write_text("company,system,board\nG,greenhouse,g\nL,lever,l\nA,ashby,a\nB,lever,broken\nW,workday,w\n")
+(tmp / "companies.csv").write_text("company,system,board\nG,greenhouse,g\nL,lever,l\nA,ashby,a\nB,lever,broken\nW,workday,w.wd5.myworkdayjobs.com/s1\nW,workday,w.wd5.myworkdayjobs.com/s2\nS,smartrecruiters,s\n")
 sent = []; accept = True
 bot.telegram = lambda t: (sent.append(t), accept)[1]
 import sys; sys.argv = ["bot.py", "--now"]
@@ -62,4 +72,13 @@ accept = False; code = run(); ok("failed delivery is flagged", (len(sent), code)
 accept = True; run(); ok("failed messages retried, no GB job", len(sent), 3)
 run(); ok("no repeats", len(sent), 0)
 ok("job with failed details kept for retry", "3" in json.loads(bot.STATE.read_text())["greenhouse:g"], False)
+wd[:0] = [dict(title="Network Technician", externalPath="/job/TX/Net_R20", locationsText="2 Locations", postedOn="Posted Today"),
+          dict(title="Network Engineer", externalPath="/job/Pune/Net_R21", locationsText="2 Locations", postedOn="Posted Today"),
+          dict(title="Registered Nurse", externalPath="/job/TX/RN_R22", locationsText="Dallas, TX", postedOn="Posted Today"),
+          dict(title="Network Analyst", externalPath="/job/TX/NA_R23", locationsText="Dallas, TX", postedOn="Posted 30+ Days Ago"), {}]
+run(); ok("workday: one alert, no duplicate site, nurse, India or old job", (len(sent), "Network Technician" in sent[0], "Posted today" in sent[0], "Plano, United States" in sent[0]), (1, True, True, True))
+run(); ok("workday: no repeats", len(sent), 0)
+wd[:0] = [dict(title="Clerk", externalPath=f"/job/c_{i}", locationsText="x", postedOn="Posted Today") for i in range(45)] + [dict(title="NOC Analyst", externalPath="/job/TX/NOC_R9", locationsText="Dallas, TX", postedOn="Posted Yesterday")]
+bodies.clear(); run(); ok("workday: finds a job on page 3", (len(sent), max(b["offset"] for b in bodies)), (1, 40))
+ok("job numbers", bot.same_job("workday:hpe.wd5.x/a", dict(id="/job/X_1220543-2", title="t")) == bot.same_job("workday:hpe.wd5.x/b", dict(id="/job/X_1220543", title="t")), True)
 print("\nFAILED:" if bad else "\nAll tests passed", *bad); raise SystemExit(bool(bad))

@@ -48,3 +48,8 @@ NOT_IT_NETWORK = (r"interconnect|\basics?\b|\bfpga\b|wireless charging|(?:\bai|\
 
 MATCH_PERCENT = 70      # other jobs need at least this match
 MIN_SKILLS_FOUND = 4    # ...and at least this many skills named in the post, so one keyword is not "100%"
+
+# Big Workday companies post hundreds of nurse, driver and store jobs. Only titles like these are opened and scored.
+TECH_TITLE = (NETWORK_TITLE + r"|engineer|technician|technologist|analyst|administrator|\badmin\b|\bit\b|information technology|"
+              r"\bsystems?\b|support|cloud|security|cyber|developer|software|infrastructure|data ?cent|operations cent|"
+              r"help ?desk|service desk|automation|devops|technical|\btech\b")

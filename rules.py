@@ -166,6 +166,6 @@ def age(posted, now=None):
 def message(job):
     e = lambda s: html.escape(str(s))
     lines = [f"<b>{e(job['title'])}</b>", f"{e(job['company'])} | {e('; '.join(job['locations'][:3]) or 'Location not given')[:200]}",
-             f"Posted {age(job['posted'])} | Match: " + (f"{job['match']}%" if job["match"] is not None else "not enough detail"), ""]
+             f"Posted {job.get('posted_text') or age(job['posted'])} | Match: " + (f"{job['match']}%" if job["match"] is not None else "not enough detail"), ""]
     lines += ["✅ " + e(x) for x in job["pros"]] + ["⚠️ " + e(x) for x in job["cons"]] + ["🚫 " + e(x) for x in job["stops"]]
     return "\n".join(lines + ["", f'<a href="{html.escape(job["url"], quote=True)}">Open and apply</a>'])

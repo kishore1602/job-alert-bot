@@ -2,6 +2,7 @@
 import csv
 import json
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,20 +13,23 @@ from zoneinfo import ZoneInfo
 import requests
 
 import rules
+from skills import TECH_TITLE
 
 HERE = Path(__file__).parent
 STATE = HERE / "state" / "seen.json"
-READABLE = ("greenhouse", "lever", "ashby")
+READABLE = ("greenhouse", "lever", "ashby", "workday")
+THREADS = 32
 FORGET_AFTER_DAYS = 60
 http = requests.Session()
-http.mount("https://", requests.adapters.HTTPAdapter(pool_maxsize=24))
+http.mount("https://", requests.adapters.HTTPAdapter(pool_maxsize=THREADS))
 http.headers["User-Agent"] = "personal-job-alert-bot"
 
 
-def get(url):
+def get(url, body=None):
+    """Download JSON. Workday's search needs a body (POST); the others are plain GETs."""
     for attempt in (1, 2):
         try:
-            r = http.get(url, timeout=25)
+            r = http.post(url, json=body, timeout=25) if body else http.get(url, timeout=25)
             if r.status_code in (429, 500, 502, 503) and attempt == 1:
                 time.sleep(3)
                 continue
@@ -46,7 +50,7 @@ def when(value):
 
 
 # Each reader turns one hiring system's answer into the same simple shape.
-def greenhouse(board):
+def greenhouse(board, seen):
     for j in get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs")["jobs"]:
         yield dict(id=str(j["id"]), title=j["title"], locations=[(j.get("location") or {}).get("name") or ""],
                    posted=when(j.get("first_published")), url=j["absolute_url"], text=None)
@@ -60,7 +64,7 @@ def greenhouse_details(board, job):
         job["locations"] += [o.get("location") or o.get("name") or "" for o in d.get("offices") or []]
 
 
-def lever(board):
+def lever(board, seen):
     for j in get(f"https://api.lever.co/v0/postings/{board}?mode=json"):
         c = j.get("categories") or {}
         text = " ".join([j.get("descriptionPlain") or "", j.get("additionalPlain") or ""] +
@@ -74,7 +78,7 @@ def lever(board):
                    text=rules.clean(text), kind=c.get("commitment"))
 
 
-def ashby(board):
+def ashby(board, seen):
     for j in get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")["jobs"]:
         if j.get("isListed") is False:
             continue
@@ -87,27 +91,84 @@ def ashby(board):
                    text=rules.clean(j.get("descriptionPlain")))
 
 
-READERS = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby}
+def days_old(text):
+    """Workday gives 'Posted Today', 'Posted Yesterday' or 'Posted 5 Days Ago', not a time."""
+    text = (text or "").lower()
+    if "today" in text:
+        return 0
+    if "yesterday" in text:
+        return 1
+    m = re.search(r"(\d+)\+? day", text)
+    return int(m[1]) if m else None
+
+
+def workday_urls(board):
+    """'cisco.wd5.myworkdayjobs.com/cisco_careers' -> (career page, data feed)"""
+    host, site = board.split("/", 1)
+    return f"https://{host}/{site}", f"https://{host}/wday/cxs/{host.split('.')[0]}/{site}"
+
+
+def workday(board, seen):
+    """Read the newest pages until everything is known or old, then the top 'network engineer' results."""
+    page_url, feed = workday_urls(board)
+    done = set()
+    for words, pages in (("", 5), ("network engineer", 1)):
+        for page in range(pages):
+            found = get(feed + "/jobs", dict(appliedFacets={}, limit=20, offset=20 * page, searchText=words)).get("jobPostings") or []
+            fresh = False
+            for p in found:
+                path, title = p.get("externalPath"), p.get("title")
+                if not (path and title) or path in done:
+                    continue
+                done.add(path)
+                old = days_old(p.get("postedOn"))
+                fresh |= path not in (seen or {}) and (old is None or old <= 1)
+                yield dict(id=path, title=title, locations=[p.get("locationsText") or ""], posted=None, url=page_url + path, text=None,
+                           posted_text={0: "today", 1: "yesterday"}.get(old, p.get("postedOn") or "time not given"),
+                           skip=(old or 0) > 3 or not re.search(TECH_TITLE, title, re.I))
+            if len(found) < 20 or not fresh:
+                break
+
+
+def workday_details(board, job):
+    d = get(workday_urls(board)[1] + job["id"])["jobPostingInfo"]
+    country = (d.get("country") or {}).get("descriptor") or ""
+    first = d.get("location") or job["locations"][0]
+    if country and country.lower() not in first.lower():
+        first = f"{first}, {country}"
+    job.update(text=rules.clean(d.get("jobDescription")), kind=d.get("timeType"), url=d.get("externalUrl") or job["url"],
+               locations=[first] + [x for x in d.get("additionalLocations") or [] if isinstance(x, str)])
+
+
+READERS = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby, "workday": workday}
+DETAILS = {"greenhouse": greenhouse_details, "workday": workday_details}
+
+
+def same_job(key, job):
+    """Large companies list one job on several Workday sites. Same company + job number = same job."""
+    if key.startswith("workday:"):
+        return key.split(":")[1].split(".")[0], re.sub(r"-\d{1,2}$", "", job["id"].rsplit("_", 1)[-1]), job["title"]
+    return key, job["id"]
 
 
 def check_board(row, seen):
     """Return (all job ids on the board, new jobs worth sending, ids to retry next time)."""
-    jobs = list(READERS[row["system"]](row["board"]))
+    jobs = list(READERS[row["system"]](row["board"], seen))
     ids = [j["id"] for j in jobs]
     if seen is None:                    # first time: remember everything quietly
         return ids, [], []
     send, retry = [], []
     for j in jobs:
-        if j["id"] in seen:
+        if j["id"] in seen or j.get("skip"):
             continue
         j["company"] = row["company"]
         try:
             if j["text"] is None:
                 if rules.place(j["locations"]) == "foreign":
                     continue
-                greenhouse_details(row["board"], j)
+                DETAILS[row["system"]](row["board"], j)
             result = rules.judge(j)
-        except (requests.RequestException, ValueError):
+        except (requests.RequestException, ValueError, KeyError):
             retry.append(j["id"])
             continue
         if result:
@@ -148,7 +209,7 @@ def main():
         rows = [r for r in csv.DictReader(f) if r["system"] in READABLE]
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     first_run, today = not state, datetime.now(timezone.utc).toordinal()
-    found, failed = [], []
+    found, failed, added = [], [], 0
 
     def work(row):
         key = f"{row['system']}:{row['board']}"
@@ -157,17 +218,19 @@ def main():
         except Exception as err:                        # one broken board must not stop the rest
             return key, row, None, type(err).__name__ + " " + str(getattr(getattr(err, "response", None), "status_code", ""))
 
-    with ThreadPoolExecutor(20) as pool:
+    with ThreadPoolExecutor(THREADS) as pool:
         for key, row, result, err in pool.map(work, rows):
             if err:
                 failed.append(f"{key} ({err.strip()})")
                 continue
             ids, send, retry = result
+            added += key not in state
             old = {i: d for i, d in state.get(key, {}).items() if today - d < FORGET_AFTER_DAYS}
             state[key] = old | {i: today for i in ids if i not in retry}
             found += [(key, j) for j in send]
 
     found.sort(key=lambda x: -x[1]["rank"])
+    found = list({same_job(k, j): (k, j) for k, j in reversed(found)}.values())[::-1]
     sent = 0
     try:
         for n, (key, job) in enumerate(found):
@@ -179,6 +242,9 @@ def main():
             total = sum(len(v) for v in state.values())
             telegram(f"Bot is live. Watching {len(state)} career boards and {total:,} open jobs. "
                      f"{len(failed)} boards could not be read. From now on you only get new jobs.")
+        elif added >= 50:
+            telegram(f"Added {added:,} new career boards. Now watching {len(state):,}. "
+                     f"{len(failed)} boards could not be read this time.")
     finally:
         STATE.parent.mkdir(exist_ok=True)
         STATE.write_text(json.dumps(state, separators=(",", ":")))
