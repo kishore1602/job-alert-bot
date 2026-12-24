@@ -18,26 +18,63 @@ from skills import TECH_TITLE
 HERE = Path(__file__).parent
 STATE = HERE / "state" / "seen.json"
 READABLE = ("greenhouse", "lever", "ashby", "workday")
-THREADS = 32
+THREADS = 20
+CHECKED = STATE.with_name("workday_checked.json")   # when each Workday site was last read
+WORKDAY_MINUTES = 12            # time limit per run; sites not reached go first next time
 FORGET_AFTER_DAYS = 60
 http = requests.Session()
 http.mount("https://", requests.adapters.HTTPAdapter(pool_maxsize=THREADS))
 http.headers["User-Agent"] = "personal-job-alert-bot"
 
 
-def get(url, body=None):
+def get(url, body=None, tries=2):
     """Download JSON. Workday's search needs a body (POST); the others are plain GETs."""
-    for attempt in (1, 2):
+    for attempt in range(1, tries + 1):
         try:
             r = http.post(url, json=body, timeout=25) if body else http.get(url, timeout=25)
-            if r.status_code in (429, 500, 502, 503) and attempt == 1:
+            if r.status_code in (429, 500, 502, 503) and attempt < tries:
                 time.sleep(3)
                 continue
             r.raise_for_status()
             return r.json()
         except (requests.ConnectionError, requests.Timeout):
-            if attempt == 2:
+            if attempt == tries:
                 raise
+
+
+class SlowDown(Exception):
+    """Workday keeps saying 'too many requests', so stop asking until the next run."""
+
+
+class WorkdayQueue:
+    """All Workday sites share one limit, so ask one question at a time and slow down when told to."""
+
+    def __init__(self):
+        self.gap, self.refused, self.asked = 0.3, 0, 0
+        self.stop_at = time.monotonic() + WORKDAY_MINUTES * 60
+
+    def get(self, url, body=None):
+        while True:
+            if time.monotonic() > self.stop_at:
+                raise SlowDown("time limit")
+            time.sleep(self.gap)
+            self.asked += 1
+            try:
+                data = get(url, body, tries=1)
+                self.refused = 0
+                return data
+            except requests.HTTPError as err:
+                if err.response is None or err.response.status_code != 429:
+                    raise
+                self.refused += 1
+                if self.refused >= 4:
+                    raise SlowDown("refused 4 times in a row")
+                self.gap = min(self.gap * 1.5, 3)
+                asked_wait = err.response.headers.get("Retry-After", "")
+                time.sleep(min(int(asked_wait) if asked_wait.isdigit() else 20 * self.refused, 120))
+
+
+queue = WorkdayQueue()
 
 
 def when(value):
@@ -71,7 +108,7 @@ def lever(board, seen):
                         [f"{x.get('text', '')} . {x.get('content', '')}" for x in j.get("lists") or []])
         locs = list(c.get("allLocations") or [c.get("location") or ""])
         if j.get("country"):
-            locs = [f"{x}, {'United States' if j['country'] == 'US' else j['country']}" if len(locs) == 1 else x for x in locs]
+            locs = [f"{x}, {'United States' if j['country'] == 'US' else j['country']}" if len(locs) == 1 and rules.place([x]) != "us" else x for x in locs]
             if j["country"] != "US" and len(locs) == 1 and rules.place(locs) == "unclear":
                 locs = [locs[0] + " (Europe/other country)"]
         yield dict(id=j["id"], title=j["text"], locations=locs, posted=when(j.get("createdAt")), url=j["hostedUrl"],
@@ -84,7 +121,7 @@ def ashby(board, seen):
             continue
         country = ((j.get("address") or {}).get("postalAddress") or {}).get("addressCountry")
         first = j.get("location") or ""
-        if country and country.lower() not in first.lower():
+        if country and country.lower() not in first.lower() and rules.place([first]) != "us":
             first = f"{first}, {country}"
         yield dict(id=j["id"], title=j["title"], posted=when(j.get("publishedAt")), url=j["jobUrl"], kind=j.get("employmentType"),
                    locations=[first] + [s.get("location") or "" for s in j.get("secondaryLocations") or []],
@@ -109,29 +146,28 @@ def workday_urls(board):
 
 
 def workday(board, seen):
-    """Read the newest pages until everything is known or old, then the top 'network engineer' results."""
+    """Read the newest jobs, turning the page only while it still shows new ones."""
     page_url, feed = workday_urls(board)
     done = set()
-    for words, pages in (("", 5), ("network engineer", 1)):
-        for page in range(pages):
-            found = get(feed + "/jobs", dict(appliedFacets={}, limit=20, offset=20 * page, searchText=words)).get("jobPostings") or []
-            fresh = False
-            for p in found:
-                path, title = p.get("externalPath"), p.get("title")
-                if not (path and title) or path in done:
-                    continue
-                done.add(path)
-                old = days_old(p.get("postedOn"))
-                fresh |= path not in (seen or {}) and (old is None or old <= 1)
-                yield dict(id=path, title=title, locations=[p.get("locationsText") or ""], posted=None, url=page_url + path, text=None,
-                           posted_text={0: "today", 1: "yesterday"}.get(old, p.get("postedOn") or "time not given"),
-                           skip=(old or 0) > 3 or not re.search(TECH_TITLE, title, re.I))
-            if len(found) < 20 or not fresh:
-                break
+    for page in range(5):
+        found = queue.get(feed + "/jobs", dict(appliedFacets={}, limit=20, offset=20 * page, searchText="")).get("jobPostings") or []
+        fresh = False
+        for p in found:
+            path, title = p.get("externalPath"), p.get("title")
+            if not (path and title) or path in done:
+                continue
+            done.add(path)
+            old = days_old(p.get("postedOn"))
+            fresh |= path not in (seen or {}) and (old is None or old <= 1)
+            yield dict(id=path, title=title, locations=[p.get("locationsText") or ""], posted=None, url=page_url + path, text=None,
+                       posted_text={0: "today", 1: "yesterday"}.get(old, p.get("postedOn") or "time not given"),
+                       skip=(old or 0) > 3 or not re.search(TECH_TITLE, title, re.I))
+        if len(found) < 20 or not fresh:
+            break
 
 
 def workday_details(board, job):
-    d = get(workday_urls(board)[1] + job["id"])["jobPostingInfo"]
+    d = queue.get(workday_urls(board)[1] + job["id"])["jobPostingInfo"]
     country = (d.get("country") or {}).get("descriptor") or ""
     first = d.get("location") or job["locations"][0]
     if country and country.lower() not in first.lower():
@@ -200,58 +236,102 @@ def telegram(text):
     return False
 
 
+def load(path):
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def save(path, data):
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(data, separators=(",", ":")))
+
+
+def key_of(row):
+    return f"{row['system']}:{row['board']}"
+
+
+def try_board(row, state):
+    """Return (row, result, error). One broken board must not stop the rest."""
+    try:
+        return row, check_board(row, state.get(key_of(row))), None
+    except SlowDown:
+        raise
+    except Exception as err:
+        code = getattr(getattr(err, "response", None), "status_code", "")
+        return row, None, f"{type(err).__name__} {code}".strip()
+
+
+def workday_results(rows, state, checked):
+    """Main networking employers first, then whichever sites have waited longest."""
+    rows = sorted(rows, key=lambda r: (r["priority"] != "1", checked.get(r["board"], 0)))
+    for n, row in enumerate(rows):
+        try:
+            result = try_board(row, state)
+        except SlowDown as why:
+            print(f"Workday: stopped after {n} of {len(rows)} sites ({why}). The rest go first next run.")
+            return
+        checked[row["board"]] = int(time.time())
+        yield result
+
+
+def handle(results, state, failed):
+    """Remember every job, send the matches best first. Returns (matches, sent, boards added)."""
+    today, found, added = datetime.now(timezone.utc).toordinal(), [], 0
+    for row, result, err in results:
+        key = key_of(row)
+        if err:
+            failed.append(f"{key} ({err})")
+            continue
+        ids, send, retry = result
+        added += key not in state
+        old = {i: d for i, d in state.get(key, {}).items() if today - d < FORGET_AFTER_DAYS}
+        state[key] = old | {i: today for i in ids if i not in retry}
+        found += [(key, j) for j in send]
+    found.sort(key=lambda x: -x[1]["rank"])
+    found = list({same_job(k, j): (k, j) for k, j in reversed(found)}.values())[::-1]
+    sent = 0
+    for key, job in found:
+        if telegram(rules.message(job)):
+            sent += 1
+        else:
+            state[key].pop(job["id"], None)             # not delivered: try again next run
+    return len(found), sent, added
+
+
 def main():
+    global queue
     hour = datetime.now(ZoneInfo("America/New_York")).hour
     if 1 <= hour < 8 and "--now" not in sys.argv:
         print("Quiet hours (1-8 am Boston). New jobs go out in the first run after 8.")
         return
     with open(HERE / "companies.csv", newline="", encoding="utf-8") as f:
         rows = [r for r in csv.DictReader(f) if r["system"] in READABLE]
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    first_run, today = not state, datetime.now(timezone.utc).toordinal()
-    found, failed, added = [], [], 0
+    fast = [r for r in rows if r["system"] != "workday"]
+    slow = [r for r in rows if r["system"] == "workday"]
+    state, checked, failed = load(STATE), load(CHECKED), []
+    first_run = not state
 
-    def work(row):
-        key = f"{row['system']}:{row['board']}"
-        try:
-            return key, row, check_board(row, state.get(key)), None
-        except Exception as err:                        # one broken board must not stop the rest
-            return key, row, None, type(err).__name__ + " " + str(getattr(getattr(err, "response", None), "status_code", ""))
-
+    # 1. Quick systems: many boards at once, alerts go out straight away.
     with ThreadPoolExecutor(THREADS) as pool:
-        for key, row, result, err in pool.map(work, rows):
-            if err:
-                failed.append(f"{key} ({err.strip()})")
-                continue
-            ids, send, retry = result
-            added += key not in state
-            old = {i: d for i, d in state.get(key, {}).items() if today - d < FORGET_AFTER_DAYS}
-            state[key] = old | {i: today for i in ids if i not in retry}
-            found += [(key, j) for j in send]
+        a = handle(pool.map(lambda r: try_board(r, state), fast), state, failed)
+    fast_failed = len(failed)
+    save(STATE, state)
 
-    found.sort(key=lambda x: -x[1]["rank"])
-    found = list({same_job(k, j): (k, j) for k, j in reversed(found)}.values())[::-1]
-    sent = 0
-    try:
-        for n, (key, job) in enumerate(found):
-            if telegram(rules.message(job)):
-                sent += 1
-            else:
-                state[key].pop(job["id"], None)         # not delivered: try again next run
-        if first_run and len(failed) < len(rows):
-            total = sum(len(v) for v in state.values())
-            telegram(f"Bot is live. Watching {len(state)} career boards and {total:,} open jobs. "
-                     f"{len(failed)} boards could not be read. From now on you only get new jobs.")
-        elif added >= 50:
-            telegram(f"Added {added:,} new career boards. Now watching {len(state):,}. "
-                     f"{len(failed)} boards could not be read this time.")
-    finally:
-        STATE.parent.mkdir(exist_ok=True)
-        STATE.write_text(json.dumps(state, separators=(",", ":")))
-    print(f"Boards read: {len(rows) - len(failed)}/{len(rows)} | new matches: {len(found)} | sent: {sent}")
+    # 2. Workday: one at a time. The fresh queue starts its own clock.
+    queue = WorkdayQueue()
+    b = handle(workday_results(slow, state, checked), state, failed)
+    save(STATE, state)
+    save(CHECKED, checked)
+
+    matches, sent, added = (x + y for x, y in zip(a, b))
+    waiting = sum(key_of(r) not in state for r in slow)
+    if first_run or added >= 50:
+        telegram(f"{'Bot is live. ' if first_run else ''}Added {added:,} career boards. Now watching {len(state):,}. "
+                 f"{waiting:,} Workday sites still waiting for their first check.")
+    print(f"Quick boards read: {len(fast) - fast_failed}/{len(fast)} | Workday requests: {queue.asked} | "
+          f"Workday sites waiting: {waiting} | matches: {matches} | sent: {sent}")
     if failed:
-        print("Could not read:", "; ".join(failed[:200]))
-    if len(failed) == len(rows) or sent < len(found):
+        print("Could not read:", "; ".join(failed[:300]))
+    if fast_failed == len(fast) or sent < matches:
         sys.exit(1)                                     # shows as a red run on GitHub
 
 

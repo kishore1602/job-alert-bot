@@ -38,7 +38,13 @@ ab = {"jobs": []}
 now = datetime.now(timezone.utc)
 wd = [dict(title="Old Network Role", externalPath="/job/TX/Old_R1", locationsText="Dallas, TX", postedOn="Posted 9 Days Ago")]
 bodies = []
-def fake(url, body=None):
+limit = [10**9]
+def fake(url, body=None, tries=2):
+    if "/wday/" in url:
+        limit[0] -= 1
+        if limit[0] < 0:
+            resp = bot.requests.Response(); resp.status_code = 429
+            raise bot.requests.HTTPError(response=resp)
     if body:
         bodies.append(body)
         ok_url = url == "https://w.wd5.myworkdayjobs.com/wday/cxs/w/" + url.split("/")[-2] + "/jobs"
@@ -52,8 +58,8 @@ def fake(url, body=None):
     if url.endswith("/jobs/3"): raise bot.requests.Timeout()
     return gh if "greenhouse" in url else lv if "lever" in url else ab
 bot.get = fake
-tmp = Path(tempfile.mkdtemp()); bot.HERE = tmp; bot.STATE = tmp / "state/seen.json"
-(tmp / "companies.csv").write_text("company,system,board\nG,greenhouse,g\nL,lever,l\nA,ashby,a\nB,lever,broken\nW,workday,w.wd5.myworkdayjobs.com/s1\nW,workday,w.wd5.myworkdayjobs.com/s2\nS,smartrecruiters,s\n")
+tmp = Path(tempfile.mkdtemp()); bot.HERE = tmp; bot.STATE = tmp / "state/seen.json"; bot.CHECKED = tmp / "state/w.json"; bot.time.sleep = lambda s: None
+(tmp / "companies.csv").write_text("company,system,board,priority\nG,greenhouse,g,0\nL,lever,l,0\nA,ashby,a,0\nB,lever,broken,0\nW,workday,w.wd5.myworkdayjobs.com/s1,0\nW,workday,w.wd5.myworkdayjobs.com/s2,1\nS,smartrecruiters,s,0\n")
 sent = []; accept = True
 bot.telegram = lambda t: (sent.append(t), accept)[1]
 import sys; sys.argv = ["bot.py", "--now"]
@@ -81,4 +87,9 @@ run(); ok("workday: no repeats", len(sent), 0)
 wd[:0] = [dict(title="Clerk", externalPath=f"/job/c_{i}", locationsText="x", postedOn="Posted Today") for i in range(45)] + [dict(title="NOC Analyst", externalPath="/job/TX/NOC_R9", locationsText="Dallas, TX", postedOn="Posted Yesterday")]
 bodies.clear(); run(); ok("workday: finds a job on page 3", (len(sent), max(b["offset"] for b in bodies)), (1, 40))
 ok("job numbers", bot.same_job("workday:hpe.wd5.x/a", dict(id="/job/X_1220543-2", title="t")) == bot.same_job("workday:hpe.wd5.x/b", dict(id="/job/X_1220543", title="t")), True)
+ok("no doubled country", bot.rules.place(["San Diego, CA"]), "us")
+wd[:0] = [dict(title="NOC Engineer", externalPath="/job/TX/NOC_R50", locationsText="Dallas, TX", postedOn="Posted Today")]
+limit[0] = 1; code = run(); ok("workday refuses: run still succeeds, nothing sent twice or lost", (len(sent), code), (0, 0))
+limit[0] = 10**9; run(); ok("postponed job arrives next run", (len(sent), "NOC Engineer" in sent[0]), (1, True))
+run(); ok("and only once", len(sent), 0)
 print("\nFAILED:" if bad else "\nAll tests passed", *bad); raise SystemExit(bool(bad))
