@@ -13,15 +13,16 @@ from zoneinfo import ZoneInfo
 import requests
 
 import rules
-from skills import TECH_TITLE
+from skills import WORKDAY_TITLE
 
 HERE = Path(__file__).parent
 STATE = HERE / "state" / "seen.json"
 READABLE = ("greenhouse", "lever", "ashby", "workday")
-THREADS = 20
+THREADS = 10
 CHECKED = STATE.with_name("workday_checked.json")   # when each Workday site was last read
-WORKDAY_MINUTES = 12            # time limit per run; sites not reached go first next time
+WORKDAY_REQUESTS = 35           # Workday refuses after about 40, so stop before that; the rest go first next run
 FORGET_AFTER_DAYS = 60
+SENT = "already sent"           # one extra entry in the state file, next to the boards
 http = requests.Session()
 http.mount("https://", requests.adapters.HTTPAdapter(pool_maxsize=THREADS))
 http.headers["User-Agent"] = "personal-job-alert-bot"
@@ -50,13 +51,14 @@ class WorkdayQueue:
     """All Workday sites share one limit, so ask one question at a time and slow down when told to."""
 
     def __init__(self):
-        self.gap, self.refused, self.asked = 0.3, 0, 0
-        self.stop_at = time.monotonic() + WORKDAY_MINUTES * 60
+        self.gap, self.refused, self.asked = 2, 0, 0
 
     def get(self, url, body=None):
         while True:
-            if time.monotonic() > self.stop_at:
-                raise SlowDown("time limit")
+            if self.refused >= 2:
+                raise SlowDown("Workday asked us to slow down")
+            if self.asked >= WORKDAY_REQUESTS:
+                raise SlowDown("reached our own limit")
             time.sleep(self.gap)
             self.asked += 1
             try:
@@ -67,11 +69,9 @@ class WorkdayQueue:
                 if err.response is None or err.response.status_code != 429:
                     raise
                 self.refused += 1
-                if self.refused >= 4:
-                    raise SlowDown("refused 4 times in a row")
-                self.gap = min(self.gap * 1.5, 3)
-                asked_wait = err.response.headers.get("Retry-After", "")
-                time.sleep(min(int(asked_wait) if asked_wait.isdigit() else 20 * self.refused, 120))
+                if self.refused < 2:
+                    asked_wait = err.response.headers.get("Retry-After", "")
+                    time.sleep(min(int(asked_wait) if asked_wait.isdigit() else 60, 120))
 
 
 queue = WorkdayQueue()
@@ -161,8 +161,8 @@ def workday(board, seen):
             fresh |= path not in (seen or {}) and (old is None or old <= 1)
             yield dict(id=path, title=title, locations=[p.get("locationsText") or ""], posted=None, url=page_url + path, text=None,
                        posted_text={0: "today", 1: "yesterday"}.get(old, p.get("postedOn") or "time not given"),
-                       skip=(old or 0) > 3 or not re.search(TECH_TITLE, title, re.I))
-        if len(found) < 20 or not fresh:
+                       skip=(old or 0) > 3 or not re.search(WORKDAY_TITLE, title, re.I))
+        if len(found) < 20 or not fresh or seen is None:
             break
 
 
@@ -204,7 +204,7 @@ def check_board(row, seen):
                     continue
                 DETAILS[row["system"]](row["board"], j)
             result = rules.judge(j)
-        except (requests.RequestException, ValueError, KeyError):
+        except (requests.RequestException, ValueError, KeyError, SlowDown):
             retry.append(j["id"])
             continue
         if result:
@@ -261,8 +261,8 @@ def try_board(row, state):
 
 
 def workday_results(rows, state, checked):
-    """Main networking employers first, then whichever sites have waited longest."""
-    rows = sorted(rows, key=lambda r: (r["priority"] != "1", checked.get(r["board"], 0)))
+    """Sites that have waited longest go first, so they all take turns."""
+    rows = sorted(rows, key=lambda r: checked.get(r["board"], 0))
     for n, row in enumerate(rows):
         try:
             result = try_board(row, state)
@@ -288,10 +288,14 @@ def handle(results, state, failed):
         found += [(key, j) for j in send]
     found.sort(key=lambda x: -x[1]["rank"])
     found = list({same_job(k, j): (k, j) for k, j in reversed(found)}.values())[::-1]
-    sent = 0
+    # The same job can sit on two sites read in different runs, so keep a list of what was already sent.
+    log = state.setdefault(SENT, {})
+    label = lambda k, j: "|".join(same_job(k, j))
+    found, sent = [x for x in found if label(*x) not in log], 0
     for key, job in found:
         if telegram(rules.message(job)):
             sent += 1
+            log[label(key, job)] = today
         else:
             state[key].pop(job["id"], None)             # not delivered: try again next run
     return len(found), sent, added
@@ -306,9 +310,11 @@ def main():
     with open(HERE / "companies.csv", newline="", encoding="utf-8") as f:
         rows = [r for r in csv.DictReader(f) if r["system"] in READABLE]
     fast = [r for r in rows if r["system"] != "workday"]
-    slow = [r for r in rows if r["system"] == "workday"]
+    slow = [r for r in rows if r["system"] == "workday" and r["priority"] == "1"]
     state, checked, failed = load(STATE), load(CHECKED), []
     first_run = not state
+    wanted = {key_of(r) for r in fast + slow} | {SENT}
+    state = {k: v for k, v in state.items() if k in wanted}
 
     # 1. Quick systems: many boards at once, alerts go out straight away.
     with ThreadPoolExecutor(THREADS) as pool:
@@ -324,9 +330,9 @@ def main():
 
     matches, sent, added = (x + y for x, y in zip(a, b))
     waiting = sum(key_of(r) not in state for r in slow)
-    if first_run or added >= 50:
-        telegram(f"{'Bot is live. ' if first_run else ''}Added {added:,} career boards. Now watching {len(state):,}. "
-                 f"{waiting:,} Workday sites still waiting for their first check.")
+    if first_run or added >= 50 or (b[2] and not waiting):
+        telegram(f"{'Bot is live. ' if first_run else ''}Added {added:,} career boards. Now watching {len(state) - 1:,}. "
+                 f"{waiting:,} of {len(slow)} Workday sites still waiting for their first check.")
     print(f"Quick boards read: {len(fast) - fast_failed}/{len(fast)} | Workday requests: {queue.asked} | "
           f"Workday sites waiting: {waiting} | matches: {matches} | sent: {sent}")
     if failed:

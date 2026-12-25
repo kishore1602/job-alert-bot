@@ -59,7 +59,7 @@ def fake(url, body=None, tries=2):
     return gh if "greenhouse" in url else lv if "lever" in url else ab
 bot.get = fake
 tmp = Path(tempfile.mkdtemp()); bot.HERE = tmp; bot.STATE = tmp / "state/seen.json"; bot.CHECKED = tmp / "state/w.json"; bot.time.sleep = lambda s: None
-(tmp / "companies.csv").write_text("company,system,board,priority\nG,greenhouse,g,0\nL,lever,l,0\nA,ashby,a,0\nB,lever,broken,0\nW,workday,w.wd5.myworkdayjobs.com/s1,0\nW,workday,w.wd5.myworkdayjobs.com/s2,1\nS,smartrecruiters,s,0\n")
+(tmp / "companies.csv").write_text("company,system,board,priority\nG,greenhouse,g,0\nL,lever,l,0\nA,ashby,a,0\nB,lever,broken,0\nW,workday,w.wd5.myworkdayjobs.com/s1,1\nW,workday,w.wd5.myworkdayjobs.com/s2,1\nS,smartrecruiters,s,0\n")
 sent = []; accept = True
 bot.telegram = lambda t: (sent.append(t), accept)[1]
 import sys; sys.argv = ["bot.py", "--now"]
@@ -86,6 +86,11 @@ run(); ok("workday: one alert, no duplicate site, nurse, India or old job", (len
 run(); ok("workday: no repeats", len(sent), 0)
 wd[:0] = [dict(title="Clerk", externalPath=f"/job/c_{i}", locationsText="x", postedOn="Posted Today") for i in range(45)] + [dict(title="NOC Analyst", externalPath="/job/TX/NOC_R9", locationsText="Dallas, TX", postedOn="Posted Yesterday")]
 bodies.clear(); run(); ok("workday: finds a job on page 3", (len(sent), max(b["offset"] for b in bodies)), (1, 40))
+limit[0] = 10**9; bodies.clear(); bot.WORKDAY_REQUESTS = 3
+wd[:0] = [dict(title=f"Network Engineer {i}", externalPath=f"/job/TX/NE_R7{i}", locationsText="Dallas, TX", postedOn="Posted Today") for i in range(5)]
+total = 0
+for _ in range(8): run(); total += len(sent)
+ok("tiny limit: all 5 arrive over several runs, none twice", total, 5); bot.WORKDAY_REQUESTS = 35
 ok("job numbers", bot.same_job("workday:hpe.wd5.x/a", dict(id="/job/X_1220543-2", title="t")) == bot.same_job("workday:hpe.wd5.x/b", dict(id="/job/X_1220543", title="t")), True)
 ok("no doubled country", bot.rules.place(["San Diego, CA"]), "us")
 wd[:0] = [dict(title="NOC Engineer", externalPath="/job/TX/NOC_R50", locationsText="Dallas, TX", postedOn="Posted Today")]

@@ -11,13 +11,13 @@ Booz Allen,workday,bah.wd1.myworkdayjobs.com/bah_jobs,1
 Cisco,workday,cisco.wd5.myworkdayjobs.com/cisco_careers,1
 Motorola Solutions,workday,motorolasolutions.wd5.myworkdayjobs.com/Careers,1
 NewsBreak,greenhouse,newsbreak,0
-Procter & Gamble,workday,pg.wd5.myworkdayjobs.com/1000,1
-Roche,workday,roche.wd3.myworkdayjobs.com/roche-ext,1
+Procter & Gamble,workday,pg.wd5.myworkdayjobs.com/1000,0
+Roche,workday,roche.wd3.myworkdayjobs.com/roche-ext,0
 RTX,workday,globalhr.wd5.myworkdayjobs.com/rec_rtx_ext_gateway,1
 Verizon Communications,workday,verizon.wd12.myworkdayjobs.com/verizon-careers,1
 AeroVironment,workday,avav.wd1.myworkdayjobs.com/avav,1
 American Electric Power,workday,aep.wd1.myworkdayjobs.com/AEPCareerSite,1
-AstraZeneca,workday,astrazeneca.wd3.myworkdayjobs.com/Careers,1
+AstraZeneca,workday,astrazeneca.wd3.myworkdayjobs.com/Careers,0
 Bedrock Robotics,ashby,bedrock-robotics,0
 BitGo,greenhouse,bitgowinter2027,0
 CACI,workday,caci.wd1.myworkdayjobs.com/external,1
@@ -25,10 +25,10 @@ Cambridge Consultants,greenhouse,cambridgeconsultantslimited,0
 Ciena,workday,ciena.wd5.myworkdayjobs.com/Careers,1
 Comcast,workday,comcast.wd5.myworkdayjobs.com/Comcast_Careers,1
 Commonwealth Fusion Systems,lever,cfsenergy,0
-Delta Dental,workday,rhsc.wd5.myworkdayjobs.com/delta_dental_of_michigan,1
+Delta Dental,workday,rhsc.wd5.myworkdayjobs.com/delta_dental_of_michigan,0
 Ercot,workday,ercot.wd1.myworkdayjobs.com/ercot_careers,1
 euNetworks,greenhouse,eunetworks,0
-Excellus BCBS,workday,lthc.wd1.myworkdayjobs.com/ExcellusBCBSCareers,1
+Excellus BCBS,workday,lthc.wd1.myworkdayjobs.com/ExcellusBCBSCareers,0
 General Dynamics Information Technology,workday,gdit.wd5.myworkdayjobs.com/gdit_earlytalent,1
 GlobalFoundries,workday,globalfoundries.wd1.myworkdayjobs.com/External,1
 Goaly,ashby,goaly,0
@@ -44,8 +44,8 @@ Pennsylvania State University,workday,psu.wd1.myworkdayjobs.com/PSU_Staff,1
 PlusAI,lever,plus-2,0
 Salesforce,workday,salesforce.wd12.myworkdayjobs.com/External_Career_Site,1
 Samsung,workday,sec.wd3.myworkdayjobs.com/Samsung_Careers,1
-Slack,workday,salesforce.wd12.myworkdayjobs.com/Slack,1
-The Walt Disney Company,workday,disney.wd5.myworkdayjobs.com/disneycareer,1
+Slack,workday,salesforce.wd12.myworkdayjobs.com/Slack,0
+The Walt Disney Company,workday,disney.wd5.myworkdayjobs.com/disneycareer,0
 Veeva Systems,lever,veeva,0
 Visa,workday,visa.wd5.myworkdayjobs.com/Visa,1
 Visa,workday,visa.wd5.myworkdayjobs.com/Visa_Early_Careers,1
@@ -246,7 +246,7 @@ American College of Obstetricians and Gynecologists,greenhouse,acog,0
 American Express Global Business Travel,workday,travelhrportal.wd1.myworkdayjobs.com/jobs,0
 American Family Insurance Group,workday,amfam.wd1.myworkdayjobs.com/AmFamGroupInternCareers,0
 American Family Insurance Group,workday,amfam.wd1.myworkdayjobs.com/Careers,0
-American Fidelity,workday,americanfidelity.wd5.myworkdayjobs.com/External,1
+American Fidelity,workday,americanfidelity.wd5.myworkdayjobs.com/External,0
 American Institutes for Research,greenhouse,americaninstitutesforresearch,0
 American University,workday,american.wd1.myworkdayjobs.com/au,0
 Ameriprise Financial,workday,ameriprise.wd5.myworkdayjobs.com/Ameriprise,0
@@ -1306,7 +1306,7 @@ FGS Global,greenhouse,fgsglobal,0
 FHLBank Chicago,workday,fhlbc.wd1.myworkdayjobs.com/search,0
 FHLBank Topeka,workday,fhlbtopeka.wd1.myworkdayjobs.com/FHLBT,0
 FICO,workday,fico.wd1.myworkdayjobs.com/external,0
-Fidelity International,workday,fil.wd3.myworkdayjobs.com/001,1
+Fidelity International,workday,fil.wd3.myworkdayjobs.com/001,0
 Fidelity Investments,workday,fmr.wd1.myworkdayjobs.com/targeted,1
 Fidelity Investments,workday,fmr.wd1.myworkdayjobs.com/fidelitycareers,1
 Fidelity National Information Services,workday,fis.wd5.myworkdayjobs.com/searchjobs,1

@@ -2,7 +2,7 @@
 
 Checks company career boards (Greenhouse, Lever, Ashby, Workday) about every 30 minutes and sends new networking jobs to Telegram, with a skill match and pros and cons.
 
-- `companies.csv`: boards to check. Add a line to add a company. SmartRecruiters rows are skipped because that site does not allow automated reading.
+- `companies.csv`: boards to check. Add a line to add a company. Workday limits automated requests, so only rows with priority 1 are read, in turns. SmartRecruiters rows are skipped because that site does not allow automated reading.
 - `skills.py`: skills, job titles and the match threshold.
 - `rules.py`: how a job post is read and labeled.
 - `bot.py`: downloads boards, finds new jobs, sends alerts.
